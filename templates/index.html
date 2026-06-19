@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Hệ Thống Nhận Diện Run Tay (Client Cam - Server AI)</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    
+    <style>
+        :root { --primary-color: #4F46E5; --bg-color: #F3F4F6; --card-bg: #FFFFFF; --text-main: #1F2937; --text-muted: #6B7280; }
+        body { text-align: center; font-family: 'Inter', sans-serif; background: linear-gradient(135deg, #e0eafc, #cfdef3); margin: 0; padding: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; }
+        .app-container { width: 100%; max-width: 600px; padding: 20px; box-sizing: border-box; }
+        h1 { color: var(--text-main); font-weight: 800; font-size: 24px; margin-bottom: 5px; margin-top: 20px; }
+        .instruction { color: var(--text-muted); font-size: 14px; margin-bottom: 25px; padding: 0 10px; }
+        
+        .video-wrapper { 
+            background: var(--card-bg); border-radius: 20px; padding: 15px; 
+            box-shadow: 0 10px 25px rgba(0,0,0,0.08); position: relative; 
+            overflow: hidden; display: flex; justify-content: center; 
+            align-items: center; min-height: 300px; 
+        }
+        
+        /* FIX QUAN TRỌNG: KHÔNG dùng display:none vì trình duyệt sẽ tắt camera */
+        #clientWebcam, #hiddenCanvas {
+            position: absolute;
+            opacity: 0;
+            width: 1px;
+            height: 1px;
+            pointer-events: none;
+            z-index: -1;
+        }
+
+        .output_canvas { width: 100%; height: auto; max-height: 700px; border-radius: 12px; background-color: #000; display: block; object-fit: cover; object-position: center; }
+        .status-badge { margin-top: 20px; padding: 12px 20px; background: #fff; border-radius: 30px; display: inline-block; font-weight: 600; color: #3B82F6; border: 2px solid #3B82F6; box-shadow: 0 4px 6px rgba(0,0,0,0.05); font-size: 14px; }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <h1>Kiểm Tra Run Tay</h1>
+        <p class="instruction">Camera lấy từ máy tính/điện thoại của bạn. Trí tuệ nhân tạo (AI) chạy ngầm tại Server.</p>
+        
+        <div class="video-wrapper">
+            <video id="clientWebcam" autoplay playsinline muted></video>
+            <canvas id="hiddenCanvas"></canvas>
+            
+            <img id="aiOutput" class="output_canvas" src="" alt="Đang chờ luồng Video...">
+        </div>
+
+        <div class="status-badge" id="systemStatus">🔵 Đang xin quyền Camera...</div>
+    </div>
+
+    <script>
+        const video = document.getElementById('clientWebcam');
+        const canvas = document.getElementById('hiddenCanvas');
+        const ctx = canvas.getContext('2d');
+        const aiOutput = document.getElementById('aiOutput');
+        const statusBadge = document.getElementById('systemStatus');
+        
+        let isProcessing = false; 
+
+        navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
+            .then(stream => {
+                video.srcObject = stream;
+                video.play();
+                statusBadge.innerHTML = '🟢 Camera kết nối tốt. Đang stream lên Server AI...';
+                statusBadge.style.color = '#10B981';
+                statusBadge.style.borderColor = '#10B981';
+            })
+            .catch(err => {
+                statusBadge.innerHTML = '🔴 Lỗi: Không thể mở Camera.';
+                statusBadge.style.color = '#EF4444';
+                statusBadge.style.borderColor = '#EF4444';
+                console.error(err);
+            });
+
+        // Chỉ bắt đầu xử lý khi video ĐÃ có kích thước thật (chống lỗi khung hình rỗng)
+        video.addEventListener('loadedmetadata', () => {
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            processStream();
+        });
+
+        function processStream() {
+            if (video.paused || video.ended) return;
+
+            if (!isProcessing) {
+                isProcessing = true;
+                
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const base64Data = canvas.toDataURL('image/jpeg', 0.6);
+
+                fetch('/process_frame', {
+                    method: 'POST',
+                    headers: { 
+                        'Content-Type': 'application/json',
+                        'ngrok-skip-browser-warning': 'true' // Vượt rào trang cảnh báo của Ngrok
+                    },
+                    body: JSON.stringify({ image: base64Data })
+                })
+                .then(response => {
+                    if (!response.ok) throw new Error('Network response was not ok');
+                    return response.json();
+                })
+                .then(data => {
+                    if (data.status === 'success') {
+                        aiOutput.src = data.image;
+                    } else {
+                        console.error('Lỗi từ Server:', data.message);
+                    }
+                    isProcessing = false; 
+                    requestAnimationFrame(processStream); 
+                })
+                .catch(err => {
+                    console.error('Lỗi kết nối Server:', err);
+                    isProcessing = false;
+                    setTimeout(() => requestAnimationFrame(processStream), 500); 
+                });
+            } else {
+                requestAnimationFrame(processStream);
+            }
+        }
+    </script>
+</body>
+</html>
